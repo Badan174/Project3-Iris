@@ -1,0 +1,28 @@
+seed: 42
+use_amp: true
+pretrained: true
+dataloader:
+  num_workers: 2
+  pin_memory: true
+
+# AdamW, cosine annealing over the epoch budget, early stopping on validation.
+classification:
+  backbones:
+    resnet18: resnet18
+    mobilenetv3: mobilenetv3_large_100
+    efficientnet_b0: efficientnet_b0
+  dropout: 0.2
+  label_smoothing: 0.10
+  subset_200_eyes: {epochs: 25, batch_size: 64, lr: 0.0003, weight_decay: 0.01, patience: 6}
+  full_2000_eyes: {epochs: 35, batch_size: 64, lr: 0.0003, weight_decay: 0.01, patience: 8}
+
+arcface:
+  backbone: resnet18
+  inputs: [roi, rubber_sheet]
+  embedding_dim: 256
+  scale: 30.0
+  margin: 0.50
+  open_set: {epochs: 35, batch_size: 64, lr: 0.0003, weight_decay: 0.01, patience: 8}
+  # Independent fits using only closed-set train images.
+  subset_200_eyes: {epochs: 25, batch_size: 64, lr: 0.0003, weight_decay: 0.01, patience: 6}
+  full_2000_eyes: {epochs: 35, batch_size: 64, lr: 0.0003, weight_decay: 0.01, patience: 8}

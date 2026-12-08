@@ -44,7 +44,8 @@ Dự án nghiên cứu, triển khai và so sánh hiệu năng giữa **phương
 ├── configs/
 │   ├── dataset_config.yaml         # Cấu hình tham số chia tập và ngưỡng chất lượng ảnh
 │   ├── preprocessing_config.yaml   # Cấu hình phân đoạn, Rubber Sheet và cắt ROI
-│   └── traditional_config.yaml     # Cấu hình Log-Gabor IrisCode, LBP/HOG và PCA+ML
+│   ├── traditional_config.yaml     # Cấu hình Log-Gabor IrisCode, LBP/HOG và PCA+ML
+│   └── dl_config.yaml              # Backbone, seed, AMP và tham số cho từng giao thức
 ├── data/
 │   ├── raw/                        # Lưu trữ dữ liệu ảnh gốc (không theo dõi trên Git)
 │   ├── processed/                  # Dữ liệu sau tiền xử lý Rubber Sheet / ROI (không theo dõi trên Git)
@@ -52,8 +53,17 @@ Dự án nghiên cứu, triển khai và so sánh hiệu năng giữa **phương
 ├── notebooks/
 │   ├── 01_eda_and_splits.ipynb     # Khảo sát EDA, trực quan hóa chất lượng ảnh và sinh bộ chia tập
 │   ├── 02_preprocessing.ipynb      # Định vị, chuẩn hóa Rubber Sheet, cắt ROI và đóng gói dữ liệu
-│   └── 03_traditional_methods.ipynb# Thực nghiệm 1D Log-Gabor IrisCode & LBP/HOG + PCA + ML
+│   ├── 03_traditional_methods.ipynb# Thực nghiệm 1D Log-Gabor IrisCode & LBP/HOG + PCA + ML
+│   ├── 04_dl_classification.ipynb  # Phân loại ROI trên 200 và 2.000 mắt
+│   ├── 05_dl_arcface.ipynb         # So sánh ROI và Rubber Sheet có mặt nạ
+│   └── 06_final_comparison.ipynb   # So sánh các mô hình và phân tích lỗi
 ├── results/                        # Biểu đồ, JSON metrics chuẩn hóa (schema v1.0) và điểm đối sánh
+│   ├── metrics/                    # Một JSON cho mỗi thí nghiệm
+│   ├── scores/                     # Điểm từng cặp Val và Test của bài toán 1:1
+│   ├── checkpoints/                # Trọng số tốt nhất và lịch sử huấn luyện theo epoch
+│   ├── dl_cls/                     # Đồ thị huấn luyện CNN
+│   ├── dl_arcface/                 # Đồ thị huấn luyện ArcFace
+│   └── comparison/                 # Bảng CSV và biểu đồ của giai đoạn 6
 ├── src/
 │   ├── data/                       # Module quét dữ liệu, đo chỉ số chất lượng, chia tập & kiểm tra leakage
 │   ├── preprocessing/              # Phân đoạn mống mắt, chuẩn hóa Rubber Sheet và cắt ROI
@@ -64,7 +74,8 @@ Dự án nghiên cứu, triển khai và so sánh hiệu năng giữa **phương
 │   ├── test_dataset_utils.py       # Kiểm thử đơn vị cho module xử lý và chia tập dữ liệu
 │   ├── test_preprocessing.py       # Kiểm thử đơn vị cho module tiền xử lý mống mắt
 │   ├── test_evaluation.py          # Kiểm thử đơn vị cho module đánh giá, I/O và đồ thị sinh trắc học
-│   └── test_traditional.py         # Kiểm thử đơn vị cho Log-Gabor, LBP/HOG và bộ phân loại ML
+│   ├── test_traditional.py         # Kiểm thử đơn vị cho Log-Gabor, LBP/HOG và bộ phân loại ML
+│   └── test_deep_learning.py       # Ảnh, nhãn, margin, checkpoint và giao thức đánh giá
 ├── .gitignore
 └── requirements.txt
 ```
@@ -88,7 +99,25 @@ pip install -r requirements.txt
 ### Giai đoạn 3: Phương pháp truyền thống (1D Log-Gabor IrisCode & LBP/HOG + ML)
 - **Trên Google Colab:** Chạy [notebooks/03_traditional_methods.ipynb](notebooks/03_traditional_methods.ipynb) để giải nén `MyDrive/prj3/processed_casia_thousand.zip`, đánh giá toàn bộ pipeline Log-Gabor IrisCode và LBP/HOG + PCA + kNN/LinearSVC/RBF-SVM trên cả `1:N` và `1:1`, xuất JSON/CSV chuẩn hóa và đồng bộ về `MyDrive/prj3/results/`.
 
+### Giai đoạn 4–6 trên Colab
+
+Đặt `processed_casia_thousand.zip` từ giai đoạn 2 tại `MyDrive/prj3/`. Chọn GPU cho notebook 04 và 05, cho phép kết nối Drive rồi chạy lần lượt các cell. Cell đầu đồng bộ nhánh `main` và giải nén vào `/content/processed`. Lần đầu khởi tạo backbone cần kết nối mạng để tải trọng số ImageNet. Khi chạy cục bộ, dùng thư mục `data/processed/` đã giải nén hoặc đặt ZIP ở `data/`.
+
+| Notebook | Thực nghiệm | Tệp kết quả |
+| --- | --- | --- |
+| [04 · Phân loại CNN](notebooks/04_dl_classification.ipynb) | ResNet-18, MobileNetV3-Large và EfficientNet-B0 trên ROI. Mỗi backbone học riêng trên 200 và 2.000 mắt, chọn epoch theo Val Rank-1. | `dl_cls_resnet18.json`, `dl_cls_mobilenetv3.json`, `dl_cls_efficientnet_b0.json` |
+| [05 · ArcFace](notebooks/05_dl_arcface.ipynb) | So sánh ROI với Rubber Sheet có kênh mặt nạ trên cùng bộ chia. Open-set Train có 1.400 lớp mắt. Chọn checkpoint theo Val EER và giữ nguyên ngưỡng Val khi tính FAR/FRR trên Test. | `dl_arcface_roi.json`, `dl_arcface_rubber_sheet.json` và hai CSV điểm Val/Test cho mỗi đầu vào |
+| [06 · Tổng hợp](notebooks/06_final_comparison.ipynb) | Đọc kết quả từ 03–05. Xuất bảng nhận dạng, xác thực, ROC, DET, CMC, độ trễ và tỷ lệ lỗi theo loại cặp, chất lượng phân đoạn. | `results/comparison/` |
+
+**Chống rò rỉ dữ liệu.** Ở notebook 05, một số ảnh Closed-set Test thuộc Open-set Train. Để báo cáo Rank-1 trên đủ 200 và 2.000 mắt, mỗi đầu vào có hai lần huấn luyện Closed-set mới từ ImageNet. Mỗi mô hình chỉ học trên Train tương ứng. Tâm của mỗi mắt được tính từ embedding Train không tăng cường. Val chọn checkpoint và Test dùng đúng checkpoint đó. Ảnh và mặt nạ dùng chung phép dịch vòng, mọi pipeline đều giữ nguyên chiều trái/phải. Các bộ chia và cặp chuẩn giữ nguyên, kể cả mẫu có tỷ lệ điểm ảnh hợp lệ thấp.
+
+Notebook 05 cũng dùng chính checkpoint Open-set đã đóng băng để nhận dạng 300 mắt của 150 người Open-set Test. Trong nhóm chưa từng tham gia huấn luyện hay chọn checkpoint này, ảnh Closed-set Train tạo gallery, ảnh Closed-set Val/Test làm probe. Bảng riêng trong `results/dl_arcface/` ghi rõ số mắt và số probe, tách khỏi bảng 200/2.000 mắt.
+
+JSON chuẩn nằm trong `results/metrics/`. Với xác thực, `results/scores/<experiment_id>_{val,test}_pairs.csv` chứa đủ `pair_id,label,pair_type,score` theo thứ tự gốc. Notebook đồng bộ các tệp vừa tạo về thư mục tương ứng dưới `MyDrive/prj3/results/`. Thời gian CNN là thời gian forward float32 theo batch trên thiết bị ghi trong JSON. Khi đọc biểu đồ độ trễ, đối chiếu cả công đoạn đo và phần cứng.
+
 ### Kiểm thử đơn vị
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+Các test cần backbone dùng `pretrained=False` và ảnh tổng hợp. Bộ test tự bỏ qua phần cần `torchvision` hoặc `timm` nếu thiếu gói. Để chạy đủ trên CPU, dùng cặp phiên bản `torch` và `torchvision` tương thích cùng `timm`. Với PyTorch 2.2.0, dùng torchvision 0.17.0 và NumPy 1.26 trong môi trường ảo riêng.
