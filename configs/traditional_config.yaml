@@ -1,0 +1,42 @@
+seed: 42
+
+log_gabor:
+  radial_crop: [2, 58]      # Trim extreme pupil-edge and eyelid-edge rows from 64x256
+  radial_bands: 14          # Pool 56 rows into 14 radial bands (4 rows/band)
+  angular_res: 256          # Full 256 angular resolution (1.406 deg/col)
+  wavelengths: [18.0]       # Classic Masek/Daugman 1D Log-Gabor wavelength
+  sigma_on_f: 0.5
+  fragile_bit_ratio: 0.15   # Mask weakest 15% phase magnitudes per channel
+  max_shift: 12             # Circular angular shift +/-12 cols (~ +/-16.9 deg)
+  min_valid_bits: 256       # Guard against severely occluded pairs
+  batch_size: 256
+  full_gallery_mode: "prototype"  # "prototype" (fast 2,000 per-eye templates on CPU) or "all" (12,000 gallery)
+
+handcrafted:
+  radial_crop: [2, 58]
+  lbp:
+    grid_rows: 4
+    grid_cols: 16
+    min_valid_pixels: 8
+    root_normalize: true    # Hellinger/Root-LBP normalization
+  hog:
+    orientations: 9
+    pixels_per_cell: [8, 16]
+    cells_per_block: [2, 2]
+    clip_val: 0.2
+
+classifiers:
+  pca_components_200: 150
+  pca_components_2000: 256
+  pca_components_open_set: 256
+  l2_normalize_after_pca: true
+  knn:
+    n_neighbors_grid: [1, 3, 5]
+    metric: "cosine"
+    weights: "distance"
+  linear_svc:
+    c_grid: [0.25, 1.0, 4.0]
+    max_iter: 3000
+  rbf_svc:
+    c_grid: [1.0, 5.0, 10.0]
+    gamma: "scale"
