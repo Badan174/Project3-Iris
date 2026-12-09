@@ -176,10 +176,11 @@ def extract_hog_features(
     gy = cv2.Sobel(padded, cv2.CV_32F, 0, 1, ksize=3)[:, 1 : 1 + cw]
 
     mag = np.hypot(gx, gy)
-    # Zero out gradients whose immediate pixel or 4-neighbors lie outside valid_mask
+    # Zero out gradients whose immediate pixel or 8-neighbors lie outside valid_mask (circular horizontal wrap)
     if valid_mask is not None:
-        mask_u8 = mask_crop.astype(np.uint8)
-        mask_eroded = cv2.erode(mask_u8, np.ones((3, 3), np.uint8), borderType=cv2.BORDER_REPLICATE) > 0
+        m_pad = np.pad(mask_crop.astype(np.uint8), pad_width=((1, 1), (0, 0)), mode="edge")
+        m_pad = np.pad(m_pad, pad_width=((0, 0), (1, 1)), mode="wrap")
+        mask_eroded = cv2.erode(m_pad, np.ones((3, 3), np.uint8))[1 : 1 + ch, 1 : 1 + cw] > 0
         mag = np.where(mask_eroded, mag, 0.0)
 
     angle = (np.rad2deg(np.arctan2(gy, gx)) % 180.0).astype(np.float32)

@@ -26,6 +26,7 @@ from src.traditional import (  # noqa: E402
     extract_handcrafted_features,
     extract_hog_features,
     extract_lbp_features,
+    fit_pca_projector,
     identify_with_iris_codes,
     match_iris_pairs,
     train_and_evaluate_closed_set,
@@ -296,6 +297,92 @@ class TestTraditionalIris(unittest.TestCase):
             )
             self.assertAlmostEqual(ver_res["verification"]["test"]["roc_auc"], 1.0, places=6)
             self.assertAlmostEqual(ver_res["verification"]["test"]["eer"], 0.0, places=6)
+
+    def test_prototype_shift_alignment_and_hog_wrap_and_pca_reuse(self) -> None:
+        # 1) Prototype alignment across large angular shifts (-8, 0, +7 cols)
+        rng = np.random.default_rng(99)
+        gal_c, gal_m, gal_y = [], [], []
+        prb_c, prb_m, prb_y = [], [], []
+        for cls_id in range(4):
+            base_img, base_msk = _make_synthetic_polar_iris(seed=700 + cls_id, add_occlusions=True)
+            for s, sh in enumerate((-8, 0, 7, 3)):
+                noisy = np.clip(
+                    np.roll(base_img, sh, axis=1).astype(np.float32) + rng.normal(0, 2.0, base_img.shape),
+                    0,
+                    255,
+                ).astype(np.uint8)
+                msk_s = np.roll(base_msk, sh, axis=1)
+                c, m = encode_iris_code(noisy, valid_mask=msk_s, fragile_bit_ratio=0.10)
+                if s < 3:
+                    gal_c.append(c)
+                    gal_m.append(m)
+                    gal_y.append(cls_id)
+                else:
+                    prb_c.append(c)
+                    prb_m.append(m)
+                    prb_y.append(cls_id)
+
+        gal_c_arr = np.stack(gal_c)
+        gal_m_arr = np.stack(gal_m)
+        prb_c_arr = np.stack(prb_c)
+        prb_m_arr = np.stack(prb_m)
+
+        scores, cls_labels = identify_with_iris_codes(
+            prb_c_arr,
+            prb_m_arr,
+            gal_c_arr,
+            gal_m_arr,
+            gal_y,
+            max_shift=12,
+            min_valid_bits=128,
+            gallery_mode="prototype",
+        )
+        preds = cls_labels[np.argmax(scores, axis=1)]
+        self.assertEqual(list(preds), prb_y)
+        genuine_hd = 1.0 - scores[np.arange(len(prb_y)), prb_y]
+        self.assertLess(float(genuine_hd.max()), 0.05)
+
+        # 2) HOG circular wrap: corrupting occluded col 255 must not leak across boundary into col 0
+        polar, mask = _make_synthetic_polar_iris(seed=88, add_occlusions=False)
+        mask[:, 255] = 0
+        polar_a = polar.copy()
+        polar_b = polar.copy()
+        polar_a[:, 255] = 0
+        polar_b[:, 255] = 255
+        hog_a = extract_hog_features(polar_a, valid_mask=mask)
+        hog_b = extract_hog_features(polar_b, valid_mask=mask)
+        self.assertTrue(np.allclose(hog_a, hog_b, atol=1e-6))
+
+        # 3) Pre-fitted PCA projector reuse and parallel OneVsRestClassifier branch
+        X_tr = rng.standard_normal((24, 20)).astype(np.float32)
+        y_tr = np.repeat(np.arange(4), 6)
+        X_va = rng.standard_normal((8, 20)).astype(np.float32)
+        y_va = np.repeat(np.arange(4), 2)
+        X_te = rng.standard_normal((8, 20)).astype(np.float32)
+        y_te = np.repeat(np.arange(4), 2)
+
+        proj = fit_pca_projector(X_tr, n_components=8, l2_normalize=True, seed=42)
+        res_fresh = train_and_evaluate_closed_set(
+            X_tr, y_tr, X_va, y_va, X_te, y_te,
+            classifier_type="linear_svc",
+            pca_components=8,
+            param_grid=[1.0],
+            seed=42,
+            linear_parallel_min_classes=2,
+            linear_n_jobs=2,
+        )
+        res_reused = train_and_evaluate_closed_set(
+            X_tr, y_tr, X_va, y_va, X_te, y_te,
+            classifier_type="linear_svc",
+            pca_components=8,
+            param_grid=[1.0],
+            seed=42,
+            projector=proj,
+            linear_parallel_min_classes=2,
+            linear_n_jobs=2,
+        )
+        self.assertTrue(np.allclose(res_fresh["test_scores"], res_reused["test_scores"], atol=1e-5))
+        self.assertAlmostEqual(res_fresh["test"]["rank1_acc"], res_reused["test"]["rank1_acc"], places=6)
 
 
 if __name__ == "__main__":

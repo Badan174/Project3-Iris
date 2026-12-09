@@ -8,6 +8,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 from sklearn.decomposition import PCA
+from sklearn.multiclass import OneVsRestClassifier
 from sklearn.preprocessing import StandardScaler, normalize
 from sklearn.svm import LinearSVC, SVC
 
@@ -24,18 +25,21 @@ def fit_pca_projector(
     seed: int = 42,
 ) -> dict[str, Any]:
     """Fit StandardScaler + PCA strictly on training data."""
+    t0 = time.perf_counter()
     n_samples, n_features = X_train.shape
     max_comp = min(int(n_components), max(1, n_samples - 1), n_features)
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X_train)
     pca = PCA(n_components=max_comp, svd_solver="auto", random_state=int(seed))
     pca.fit(X_scaled)
+    fit_time_sec = time.perf_counter() - t0
     return {
         "scaler": scaler,
         "pca": pca,
         "n_components": int(max_comp),
         "l2_normalize": bool(l2_normalize),
         "explained_variance_ratio": float(np.sum(pca.explained_variance_ratio_)),
+        "fit_time_sec": float(fit_time_sec),
     }
 
 
@@ -112,15 +116,24 @@ def train_and_evaluate_closed_set(
     param_grid: Sequence[Any] | None = None,
     seed: int = 42,
     linear_max_iter: int = 3000,
+    projector: dict[str, Any] | None = None,
+    linear_tol: float = 1e-3,
+    linear_n_jobs: int = -1,
+    linear_parallel_min_classes: int = 50,
 ) -> dict[str, Any]:
-    """Fit PCA on X_train, tune classifier strictly on Val, and evaluate Val & Test."""
+    """Fit or reuse PCA on X_train, tune classifier strictly on Val, and evaluate Val & Test."""
     t_start = time.perf_counter()
-    projector = fit_pca_projector(
-        X_train=X_train,
-        n_components=pca_components,
-        l2_normalize=l2_normalize_after_pca,
-        seed=seed,
-    )
+    if projector is None:
+        projector = fit_pca_projector(
+            X_train=X_train,
+            n_components=pca_components,
+            l2_normalize=l2_normalize_after_pca,
+            seed=seed,
+        )
+        proj_fit_offset = 0.0
+    else:
+        proj_fit_offset = float(projector.get("fit_time_sec", 0.0))
+
     Z_train = transform_with_projector(projector, X_train)
     Z_val = transform_with_projector(projector, X_val)
     Z_test = transform_with_projector(projector, X_test)
@@ -143,7 +156,7 @@ def train_and_evaluate_closed_set(
                 best_val_rank1 = acc
                 best_params = {"n_neighbors": int(k)}
                 best_val_scores = val_scores
-        train_time_sec = time.perf_counter() - t_start
+        train_time_sec = proj_fit_offset + (time.perf_counter() - t_start)
 
         t_inf = time.perf_counter()
         test_scores = _knn_cosine_class_scores(
@@ -153,13 +166,32 @@ def train_and_evaluate_closed_set(
 
     elif classifier_type in {"linear_svc", "rbf_svc"}:
         grid = list(param_grid) if param_grid is not None else [1.0]
+        use_parallel_ovr = (
+            classifier_type == "linear_svc"
+            and len(unique_classes) >= int(linear_parallel_min_classes)
+            and int(linear_n_jobs) != 1
+        )
         for c_val in grid:
             if classifier_type == "linear_svc":
-                clf = LinearSVC(
-                    C=float(c_val),
-                    max_iter=int(linear_max_iter),
-                    random_state=int(seed),
-                )
+                if use_parallel_ovr:
+                    clf: Any = OneVsRestClassifier(
+                        LinearSVC(
+                            C=float(c_val),
+                            dual=False,
+                            tol=float(linear_tol),
+                            max_iter=int(linear_max_iter),
+                            random_state=int(seed),
+                        ),
+                        n_jobs=int(linear_n_jobs),
+                    )
+                else:
+                    clf = LinearSVC(
+                        C=float(c_val),
+                        dual="auto",
+                        tol=float(linear_tol),
+                        max_iter=int(linear_max_iter),
+                        random_state=int(seed),
+                    )
             else:
                 clf = SVC(
                     C=float(c_val),
@@ -178,7 +210,7 @@ def train_and_evaluate_closed_set(
                 best_val_scores = val_scores
                 best_model = clf
                 unique_classes = np.asarray(clf.classes_)
-        train_time_sec = time.perf_counter() - t_start
+        train_time_sec = proj_fit_offset + (time.perf_counter() - t_start)
 
         t_inf = time.perf_counter()
         test_scores = _svm_decision_scores(best_model, Z_test)

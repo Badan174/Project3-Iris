@@ -316,8 +316,10 @@ def build_eye_prototype_templates(
     codes: np.ndarray,
     masks: np.ndarray,
     class_ids: Sequence[int] | np.ndarray,
+    max_shift: int = 12,
+    min_valid_bits: int = 64,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Fuse multiple gallery IrisCodes per class into one prototype via masked majority vote."""
+    """Shift-align gallery IrisCodes per eye to the cleanest reference, then fuse via masked majority vote."""
     labels = np.asarray(class_ids)
     unique_classes = np.unique(labels)
     _, num_ch, ang_res = codes.shape
@@ -325,14 +327,63 @@ def build_eye_prototype_templates(
     proto_codes = np.zeros((len(unique_classes), num_ch, ang_res), dtype=bool)
     proto_masks = np.zeros((len(unique_classes), num_ch, ang_res), dtype=bool)
 
+    valid_bit_counts = masks.reshape(codes.shape[0], -1).sum(axis=1)
+    class_groups: list[tuple[int, np.ndarray]] = []
+    ref_indices: list[int] = []
+    sample_indices: list[int] = []
+
     for c_idx, cls_val in enumerate(unique_classes):
-        sel = labels == cls_val
-        sub_c = codes[sel]
-        sub_m = masks[sel]
-        signed = (2 * sub_c.astype(np.int16) - 1) * sub_m.astype(np.int16)
+        cls_pos = np.flatnonzero(labels == cls_val)
+        if len(cls_pos) == 1:
+            idx0 = int(cls_pos[0])
+            proto_codes[c_idx] = codes[idx0]
+            proto_masks[c_idx] = masks[idx0]
+            continue
+
+        best_local = int(np.argmax(valid_bit_counts[cls_pos]))
+        ref_idx = int(cls_pos[best_local])
+        class_groups.append((c_idx, cls_pos))
+        if int(max_shift) > 0:
+            for pos in cls_pos:
+                pos_int = int(pos)
+                if pos_int != ref_idx:
+                    ref_indices.append(ref_idx)
+                    sample_indices.append(pos_int)
+
+    shift_by_sample: dict[int, int] = {}
+    if sample_indices:
+        _, best_shifts = match_iris_pairs(
+            codes=codes,
+            masks=masks,
+            idx1=ref_indices,
+            idx2=sample_indices,
+            max_shift=int(max_shift),
+            min_valid_bits=int(min_valid_bits),
+            batch_size=512,
+            show_progress=False,
+        )
+        shift_by_sample = {
+            s_idx: int(sh) for s_idx, sh in zip(sample_indices, best_shifts)
+        }
+
+    for c_idx, cls_pos in class_groups:
+        n_samples = len(cls_pos)
+        aligned_c = np.empty((n_samples, num_ch, ang_res), dtype=bool)
+        aligned_m = np.empty((n_samples, num_ch, ang_res), dtype=bool)
+        for i, pos in enumerate(cls_pos):
+            pos_int = int(pos)
+            sh = shift_by_sample.get(pos_int, 0)
+            if sh != 0:
+                aligned_c[i] = np.roll(codes[pos_int], shift=sh, axis=-1)
+                aligned_m[i] = np.roll(masks[pos_int], shift=sh, axis=-1)
+            else:
+                aligned_c[i] = codes[pos_int]
+                aligned_m[i] = masks[pos_int]
+
+        signed = (2 * aligned_c.astype(np.int16) - 1) * aligned_m.astype(np.int16)
         vote_sum = signed.sum(axis=0)
-        valid_sum = sub_m.sum(axis=0)
-        min_req = max(1, math.ceil(0.4 * int(np.sum(sel))))
+        valid_sum = aligned_m.sum(axis=0)
+        min_req = max(1, math.ceil(0.4 * n_samples))
 
         proto_codes[c_idx] = vote_sum >= 0
         proto_masks[c_idx] = valid_sum >= min_req
@@ -413,7 +464,11 @@ def identify_with_iris_codes(
     g_labels = np.asarray(gallery_labels)
     if gallery_mode == "prototype":
         g_codes, g_masks, unique_classes = build_eye_prototype_templates(
-            gallery_codes, gallery_masks, g_labels
+            gallery_codes,
+            gallery_masks,
+            g_labels,
+            max_shift=max_shift,
+            min_valid_bits=min_valid_bits,
         )
         dist_mat = compute_shifted_hamming_distance_matrix(
             probe_codes=probe_codes,

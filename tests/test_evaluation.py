@@ -96,6 +96,14 @@ class TestEvaluation(unittest.TestCase):
         self.assertAlmostEqual(tar_ops["0.001"]["tar"], 1.0, places=6)
         self.assertLessEqual(tar_ops["0.001"]["achieved_far"], 0.001 + 1e-12)
 
+        # Tie-breaking in compute_tar_at_far: pick the last index sharing max TPR within target FAR
+        scores_dup_tpr = np.array([0.9, 0.5, 0.2])
+        labels_dup_tpr = np.array([1, 0, 0])
+        tar_dup = compute_tar_at_far(labels_dup_tpr, scores_dup_tpr, target_fars=(1.0,))
+        self.assertAlmostEqual(tar_dup["1"]["tar"], 1.0, places=6)
+        self.assertTrue(np.isfinite(tar_dup["1"]["threshold"]))
+        self.assertAlmostEqual(tar_dup["1"]["threshold"], 0.2, places=6)
+
         # Identical distributions -> EER = 0.5
         labels_tie = np.array([1, 1, 0, 0])
         scores_tie = np.array([0.5, 0.5, 0.5, 0.5])

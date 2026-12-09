@@ -251,8 +251,9 @@ def compute_tar_at_far(
             idx = 0
         else:
             # Largest TPR within FPR <= target_far (break ties by last index = highest TPR / lowest threshold)
-            best_pos = int(np.argmax(tpr[valid_idx]))
-            idx = int(valid_idx[best_pos])
+            best_tpr = np.max(tpr[valid_idx])
+            best_candidates = valid_idx[tpr[valid_idx] == best_tpr]
+            idx = int(best_candidates[-1])
 
         results[f"{tfar_f:g}"] = {
             "target_far": tfar_f,

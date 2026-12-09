@@ -37,6 +37,9 @@ classifiers:
   linear_svc:
     c_grid: [0.25, 1.0, 4.0]
     max_iter: 3000
+    tol: 0.001
+    n_jobs: -1
+    reuse_best_c_for_2000: true
   rbf_svc:
     c_grid: [1.0, 5.0, 10.0]
     gamma: "scale"
